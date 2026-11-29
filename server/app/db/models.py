@@ -84,6 +84,7 @@ class Ticket(Base):
         CheckConstraint(_in_values("status", TicketStatus), name="status_valid"),
         CheckConstraint(_in_values("severity", Severity), name="severity_valid"),
         CheckConstraint("occurrence_count >= 1", name="occurrence_count_positive"),
+        CheckConstraint("regression_count >= 0", name="regression_count_non_negative"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -98,6 +99,8 @@ class Ticket(Base):
     first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     occurrence_count: Mapped[int] = mapped_column(Integer, server_default="1")
+    # How many times a Resolved or Closed ticket was reopened by a new occurrence.
+    regression_count: Mapped[int] = mapped_column(Integer, server_default="0")
     embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_DIM))
     # Maintained by the application from title, latest message and resolution text,
     # because those live in three tables and a generated column can only read its own row.
