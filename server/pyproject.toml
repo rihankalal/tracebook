@@ -13,12 +13,16 @@ dependencies = [
     "alembic>=1.13",
     "psycopg[binary]>=3.1",
     "pgvector>=0.3",
+    "httpx>=0.27",
 ]
 
 [project.optional-dependencies]
+# The default embedding backend. Pulls in PyTorch, so tests and CI use the hashing backend.
+embeddings = [
+    "sentence-transformers>=3.0",
+]
 dev = [
     "pytest>=8.2",
-    "httpx>=0.27",
     "ruff>=0.6",
 ]
 
