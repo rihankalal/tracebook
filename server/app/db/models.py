@@ -166,10 +166,16 @@ class Resolution(Base):
     ticket: Mapped[Ticket] = relationship(back_populates="resolutions")
 
 
+class ChatMode(StrEnum):
+    HISTORY = "history"
+    GENERAL = "general"
+
+
 class ChatLog(Base):
     __tablename__ = "chat_logs"
     __table_args__ = (
         CheckConstraint("feedback IN (-1, 1)", name="feedback_valid"),
+        CheckConstraint(_in_values("mode", ChatMode), name="mode_valid"),
         Index("ix_chat_logs_created_at", "created_at"),
     )
 
@@ -179,4 +185,11 @@ class ChatLog(Base):
     answer: Mapped[str] = mapped_column(Text)
     # -1 thumbs down, 1 thumbs up, NULL no feedback yet.
     feedback: Mapped[int | None] = mapped_column(SmallInteger)
+    # history: grounded in retrieved tickets or a fixed SQL tool; general: not from history.
+    mode: Mapped[str] = mapped_column(String(20), server_default=ChatMode.GENERAL.value)
+    # Name of the fixed read-only SQL tool that answered, if one did.
+    tool: Mapped[str | None] = mapped_column(String(50))
+    # The retrieved tickets the answer actually cited.
+    cited_ticket_ids: Mapped[list[int]] = mapped_column(ARRAY(Integer), server_default="{}")
+    feedback_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=_now())
