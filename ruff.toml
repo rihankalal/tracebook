@@ -6,7 +6,7 @@ select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF"]
 ignore = []
 
 [lint.per-file-ignores]
-"**/tests/**" = ["S101"]
+"**/tests/**" = ["S101", "S105", "S106"]
 "server/app/db/migrations/versions/*" = ["E501"]
 
 [lint.isort]

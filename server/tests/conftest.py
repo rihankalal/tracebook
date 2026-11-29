@@ -68,3 +68,11 @@ def client(db: Session) -> Iterator[TestClient]:
     with TestClient(app) as test_client:
         yield test_client
     get_settings.cache_clear()
+
+
+@pytest.fixture
+def project(client: TestClient) -> dict:
+    """A registered project: {"id", "name", "api_key", "headers"}."""
+    body = client.post("/api/v1/projects", json={"name": "test-project"}).json()
+    body["headers"] = {"X-API-Key": body["api_key"]}
+    return body
