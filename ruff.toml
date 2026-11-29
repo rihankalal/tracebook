@@ -1,0 +1,13 @@
+target-version = "py311"
+line-length = 100
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF"]
+ignore = []
+
+[lint.per-file-ignores]
+"**/tests/**" = ["S101"]
+"server/app/db/migrations/versions/*" = ["E501"]
+
+[lint.isort]
+known-first-party = ["app", "tracebook_client"]
