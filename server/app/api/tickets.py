@@ -1,23 +1,29 @@
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from sqlalchemy import select
 
 from app.api.deps import require_admin_token
 from app.db.models import Severity, Ticket, TicketStatus
-from app.db.session import DbSession
+from app.db.session import DbSession, SessionFactoryDep
 from app.schemas.common import ErrorResponse
 from app.schemas.tickets import (
     ResolutionCreate,
     ResolutionOut,
+    SimilarTicket,
+    SimilarTickets,
     TicketDetail,
     TicketPage,
     TicketSummary,
     TicketUpdate,
 )
 from app.services import lifecycle
+from app.services.embeddings import EmbedderDep
+from app.services.indexing import run_embedding_job
+from app.services.retrieval import RetrievalResult
 from app.services.search_index import refresh_search_vector
+from app.services.suggestions import similar_tickets
 from app.services.ticket_queries import (
     DateField,
     SortField,
@@ -142,8 +148,18 @@ def patch_ticket(ticket_id: int, payload: TicketUpdate, db: DbSession) -> Ticket
     status_code=status.HTTP_201_CREATED,
     responses={404: {"model": ErrorResponse}},
 )
-def post_resolution(ticket_id: int, payload: ResolutionCreate, db: DbSession) -> TicketDetail:
-    """Save the root cause and fix, and mark the ticket Resolved."""
+def post_resolution(
+    ticket_id: int,
+    payload: ResolutionCreate,
+    db: DbSession,
+    background: BackgroundTasks,
+    session_factory: SessionFactoryDep,
+    embedder: EmbedderDep,
+) -> TicketDetail:
+    """Save the root cause and fix, and mark the ticket Resolved.
+
+    The ticket is re-embedded in the background so the fix becomes searchable.
+    """
     ticket = _get_ticket(db, ticket_id, lock=True)
     lifecycle.add_resolution(
         db,
@@ -155,4 +171,65 @@ def post_resolution(ticket_id: int, payload: ResolutionCreate, db: DbSession) ->
     db.flush()
     refresh_search_vector(db, ticket.id)
     db.commit()
+    background.add_task(run_embedding_job, ticket.id, session_factory, embedder)
     return _detail(db, ticket)
+
+
+def _similar_items(db: DbSession, result: RetrievalResult, include_weak: bool) -> list:
+    hits = result.hits if include_weak else result.matches
+    if not hits:
+        return []
+    ids = [h.ticket_id for h in hits]
+    tickets = {t.id: t for t in db.scalars(select(Ticket).where(Ticket.id.in_(ids)))}
+    items = []
+    for hit in hits:
+        ticket = tickets[hit.ticket_id]
+        resolution = latest_resolution(db, ticket.id) if hit.has_resolution else None
+        items.append(
+            SimilarTicket(
+                id=ticket.id,
+                project_id=ticket.project_id,
+                title=ticket.title,
+                exception_type=ticket.exception_type,
+                status=ticket.status,
+                score=round(hit.score, 6),
+                confidence=hit.confidence,
+                has_resolution=hit.has_resolution,
+                resolution=ResolutionOut.model_validate(resolution) if resolution else None,
+                keyword_rank=hit.keyword_rank,
+                vector_rank=hit.vector_rank,
+                similarity=hit.similarity,
+                keyword_coverage=hit.keyword_coverage,
+            )
+        )
+    return items
+
+
+@router.get(
+    "/{ticket_id}/similar",
+    response_model=SimilarTickets,
+    responses={404: {"model": ErrorResponse}},
+)
+def get_similar(
+    ticket_id: int,
+    db: DbSession,
+    embedder: EmbedderDep,
+    project_id: Annotated[
+        int | None, Query(description="Only search this project (default: all projects)")
+    ] = None,
+    include_weak: Annotated[
+        bool, Query(description="Also return the top results below the confidence threshold")
+    ] = False,
+) -> SimilarTickets:
+    """Top similar past tickets (at most 5) with scores, by hybrid keyword and vector search."""
+    ticket = _get_ticket(db, ticket_id)
+    result = similar_tickets(db, embedder, ticket, project_id=project_id)
+    match = bool(result.matches)
+    return SimilarTickets(
+        ticket_id=ticket.id,
+        query=result.cleaned_query,
+        threshold=result.threshold,
+        match=match,
+        message=None if match else "No good match among past tickets.",
+        items=_similar_items(db, result, include_weak),
+    )
