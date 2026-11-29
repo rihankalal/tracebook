@@ -163,3 +163,80 @@ stays empty.
 **Why.** Both belong to the retrieval pipeline, which phase 3 builds and measures. Ingest keeps a
 clean seam for it: a new ticket is created in exactly one place (`services/dedup.py`).
 
+
+## 016. One searchable document per ticket, embedded in the background
+
+**Decision.** Supersedes 015. Each ticket is indexed as one document: title, exception type, a
+cleaned call path (the last four in-app frames as function and module names, plus the failing
+line of code) and the latest resolution's root cause and fix. The embedding (all-MiniLM-L6-v2,
+384 dimensions, HNSW cosine index) is computed by a FastAPI background task when a ticket is
+created and when a resolution is saved. The keyword index gains the call path at weight C.
+
+**Why.** Embedding takes tens of milliseconds on a CPU, too slow for the < 100 ms ingest target,
+so it runs after the response is sent. Paths and line numbers are dropped from the document for
+the same reason they are dropped from queries: they differ between machines and between
+occurrences of one bug. A failed job only logs; `python -m app.cli reindex` fills gaps.
+
+**Cost.** A ticket is not searchable by vector for a moment after it is created. Background
+tasks run in the API process, so a crash between response and job loses that embedding until
+the next reindex.
+
+## 017. Confidence is separate from the fused ranking
+
+**Decision.** Reciprocal rank fusion (k = 60) orders the top 5, with the fused score of tickets
+that have no resolution multiplied by 0.7. Whether a result counts as a match is decided by a
+separate confidence: the mean of the cosine similarity between query and ticket embeddings and
+the share of the query's search terms (lexemes) that the ticket contains. The default threshold
+is 0.45 (`RETRIEVAL_MIN_CONFIDENCE`). The keyword query ORs the terms together.
+
+**Why.** RRF scores depend only on ranks, so the best of five unrelated tickets still gets the
+top score; it cannot say "no good match". Cosine similarity and term coverage are absolute, and
+each covers the other's blind spot (paraphrases, exact tokens). ANDed terms would make a long
+pasted error match nothing.
+
+**Cost.** The threshold was checked against the seed data with the hashing embedder only (good
+matches scored 0.5 to 0.8, unrelated questions under 0.25). Phase 4's evaluation must tune it
+for MiniLM using the no-match precision metric.
+
+## 018. A hashing embedder stands in for the model in tests
+
+**Decision.** `EMBEDDING_BACKEND=hashing` selects a deterministic feature-hashing embedder
+(words and character trigrams, 384 dimensions). Tests always use it. sentence-transformers is
+an optional extra (`server[embeddings]`), installed in the Docker image with CPU-only PyTorch
+and the model downloaded at build time.
+
+**Why.** PyTorch would add minutes and gigabytes to every CI run, and tests should not depend
+on a model download. The hashing embedder exercises the same code paths and the pgvector
+queries with stable results.
+
+## 019. Chat tools are fixed queries chosen by a router, not by the model
+
+**Decision.** Counting questions (top errors, open tickets, regressions, time to resolve) are
+matched by regular expressions and answered by fixed SQLAlchemy SELECTs. The router extracts
+only typed arguments: a project id (by matching project names from the database), a period from
+a fixed list, or a ticket number. The rows are formatted into the answer directly, with no LLM
+call.
+
+**Why.** The spec rules out model-written SQL. Letting a 3B local model choose the tool would
+add a slow, unreliable call to every question, and an LLM restating numbers can misquote them.
+A deterministic router is testable and cannot be talked into anything by the question text.
+
+**Cost.** Phrasings the patterns do not cover fall through to retrieval. Adding a pattern is a
+one-line change with a test.
+
+## 020. Prompt guardrails: redact, trim, fence and check citations
+
+**Decision.** Before any LLM call, every field is passed through the server scrubber and
+clipped, and only the exception, message, call path and resolution are sent. Untrusted text
+sits in data blocks whose markers include a random nonce generated per request; any `<<<` or
+`>>>` runs inside the text are defused. After the call, ticket citations that were not in the
+evidence are replaced with "[unverified reference removed]". If the model fails, history
+answers fall back to a list of the matched tickets and their fixes.
+
+**Why.** Error text is attacker-controllable (any message an app logs). A nonce marker cannot
+be guessed, so text cannot close its own block. The model has no tools and its output is only
+displayed, so even a successful injection cannot trigger an action. Checking citations enforces
+"the model never invents ticket history" after the fact, not only by instruction.
+
+**Note.** `chat_logs` gains `mode`, `tool`, `cited_ticket_ids` and `feedback_at` (migration
+0003), and the question is stored redacted.
