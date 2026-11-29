@@ -88,3 +88,78 @@ that without adding accounts.
 FastAPI's validation errors.
 
 **Why.** Clients (the Python client, the Streamlit UI) handle one shape instead of two.
+
+## 009. The fingerprint includes the source line that raised
+
+**Decision.** The fingerprint is the exception type, the last five in-app frames as
+`path:function`, and the whitespace-collapsed source text of the innermost in-app frame. Log
+events without an exception add their normalised message template (numbers, UUIDs, hex
+addresses and timestamps replaced). SHA-256, first 16 hex characters.
+
+**Why.** Type plus `path:function` alone cannot tell apart two different bugs in one function
+with the same exception type, such as `record["name"]` and `record["email"]` both raising
+`KeyError`. Line numbers would separate them but also split one bug into many tickets every time
+code above it moves. The source text of the failing line is stable when lines shift and differs
+between the two lookups. This is the same trade-off Sentry makes.
+
+**Cost.** Editing the failing line itself (even a rename) produces a new fingerprint, so a
+recurrence after such an edit opens a new ticket instead of reopening the old one as a
+regression. Frames are stored with each occurrence (`context.tracebook.frames`) so fingerprints
+can be recomputed if this rule changes.
+
+## 010. Bounding storage: same-second repeats are counted, not stored
+
+**Decision.** An occurrence within one second of the ticket's `last_seen` increments
+`occurrence_count` and `last_seen` but stores no row. Each ticket keeps its newest 50
+occurrences; older rows are pruned at ingest time.
+
+**Why.** The spec asks that a tight loop cannot fill the database. Dropping the row but keeping
+the count keeps `occurrence_count` honest for dashboards and dedup metrics. A Resolved or Closed
+ticket always stores the occurrence that reopens it, so a regression is never silently counted.
+
+## 011. The server re-scrubs with a copy of the client's scrubber
+
+**Decision.** `server/app/services/scrubber.py` is a copy of `client/tracebook_client/scrubber.py`.
+A parity test fails if the two diverge.
+
+**Why.** The spec wants scrubbing on both sides, and the server cannot trust every sender (old
+clients, curl). The client has zero dependencies and the server should not depend on the client
+package, so a tested copy is simpler than a third shared package.
+
+## 012. Resolving requires a resolution note
+
+**Decision.** `PATCH /tickets/{id}` can move a ticket between New, Investigating and Closed, and
+reopen Resolved or Closed tickets (clearing `resolved_at`). Only `POST /tickets/{id}/resolution`
+sets Resolved, and it requires a root cause and a fix description.
+
+**Why.** Resolution notes are the knowledge base the chatbot retrieves from. If a ticket could
+be resolved without one, most would be. Every status, severity and note change is written to
+`ticket_events`.
+
+## 013. Regressions reopen as New and are counted
+
+**Decision.** A new occurrence of a Resolved or Closed ticket sets it back to New, clears
+`resolved_at`, increments `tickets.regression_count` (added in migration 0002) and writes a
+`regression` event that records the previous status. Closing after seven quiet days is a
+command (`python -m app.cli close-resolved`), not a background thread in the API.
+
+**Why.** A count column makes "regressions per project" a cheap query for the Insights page,
+while the event keeps the full history. A command is easy to schedule and test, and keeps the
+API process stateless.
+
+## 014. Ticket routes share the optional admin token
+
+**Decision.** When `ADMIN_TOKEN` is set, the `/tickets` routes require it, like project
+registration. Ingest uses the project API key only.
+
+**Why.** Tickets contain stack traces and error context. An exposed instance should not serve
+them to anyone who finds the port. Locally, with the token unset, nothing changes.
+
+## 015. Embeddings and auto-suggestions wait for phase 3
+
+**Decision.** Ingest does not yet compute embeddings or trigger suggestions; `tickets.embedding`
+stays empty.
+
+**Why.** Both belong to the retrieval pipeline, which phase 3 builds and measures. Ingest keeps a
+clean seam for it: a new ticket is created in exactly one place (`services/dedup.py`).
+
