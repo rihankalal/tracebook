@@ -5,10 +5,10 @@ ticket, and a retrieval chatbot tells you how you fixed similar bugs before.
 
 [![CI](https://github.com/rihankalal/tracebook/actions/workflows/ci.yml/badge.svg)](https://github.com/rihankalal/tracebook/actions/workflows/ci.yml)
 
-> Status: phase 3 (retrieval and chat). The client reports errors, the API deduplicates them
-> into tickets with a full lifecycle, new tickets get suggestions from similar past fixes, and a
-> chatbot answers from your ticket history with citations. The retrieval evaluation and the
-> dashboard follow in phase 4.
+> Status: phase 4 (evaluation and dashboard). The client reports errors, the API deduplicates
+> them into tickets with a full lifecycle, new tickets get suggestions from similar past fixes,
+> a chatbot answers from your ticket history with citations, a dashboard shows it all, and
+> every retrieval number below is reproduced by `python -m eval.run`.
 
 ## The problem
 
@@ -109,6 +109,64 @@ exception, message and last few frames are sent, and all error text is placed in
 with per-request random markers so it cannot pose as instructions. If the model is down,
 history answers fall back to listing the matched tickets and their fixes.
 
+## Dashboard
+
+The Streamlit app at http://localhost:8501 has the four pages from the spec. It only calls the
+API, so every number on it is also available from `/api/v1/stats/...`.
+
+| Page | What it shows |
+| --- | --- |
+| Overview | Open tickets, mean time to resolve, errors per day, open tickets by project, top 10 recurring errors |
+| Tickets | Searchable, filterable table; ticket detail with occurrences, history and similar past fixes; status buttons, notes and the resolution form |
+| Ask | The chatbot, with the history or general label, clickable source tickets and thumbs up or down |
+| Insights | Regressions, busiest hours, error categories, tickets by severity, chat feedback rate |
+
+The sidebar filters every page by project and period. Docker Compose passes `ADMIN_TOKEN` to
+the dashboard too, so it works when the API requires the token.
+
+## Results
+
+All retrieval numbers come from `python -m eval.run` (see [eval/README.md](eval/README.md)):
+50 fixed queries, 40 with a correct ticket and 10 with none, searched against the 50 seed
+tickets. The full table, with every mode, model and cleaning combination, is in
+[eval/results/results.md](eval/results/results.md).
+
+| Experiment | Hit@1 | Hit@3 | Hit@5 | MRR | No-match precision |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1. Keyword only (PostgreSQL full-text) | 88% | 92% | 98% | 0.912 | 100% |
+| 2. Vector only (MiniLM) | 98% | 100% | 100% | 0.988 | 50% |
+| 3. Hybrid, reciprocal rank fusion (MiniLM) | 92% | 100% | 100% | 0.958 | 100% |
+| 4. Hybrid with cleaned queries (MiniLM, the default) | 92% | 100% | 100% | 0.958 | 100% |
+| 5. Hybrid with cleaned queries (bge-small-en-v1.5) | 92% | 100% | 100% | 0.963 | 10% |
+| Floor: hybrid with cleaned queries (hashing, no model) | 85% | 95% | 98% | 0.897 | 100% |
+
+No-match precision is measured at the default confidence threshold of 0.35. What the numbers
+say:
+
+- Hybrid search raised hit rate at 3 from 92% (keyword only) to 100%.
+- Vector search alone ranks slightly better at 1 (98% against 92%) but cannot say "no good
+  match": at the same threshold it accepted half of the no-match queries. Hybrid keeps the
+  ranking near the top and declined all 10, because its confidence also needs the query's
+  terms to appear in the ticket. 36 of the 40 correct tickets (90%) clear the threshold.
+- Query cleaning made no difference with MiniLM on this set. It helped vector search with the
+  hashing embedder (hit rate at 1 from 75% to 82%) and slightly hurt keyword search.
+- bge-small ranks as well as MiniLM, but its similarities run higher, so its best threshold is
+  0.52, not 0.35. MiniLM stays the default because it is about a third faster here and the
+  threshold was tuned for it. Changing the model means re-running the evaluation.
+- The threshold was lowered from 0.45 to 0.35 by the evaluation's sweep: the highest
+  confidence of any no-match query was 0.29, and 0.35 leaves a margin above it
+  ([decision 022](docs/decisions.md)).
+
+| Other measure | Result |
+| --- | --- |
+| Deduplication accuracy, 30 labelled traceback pairs | 90% (27 of 30; the 3 misses are documented limits of fingerprinting by frames) |
+| Ingest latency, 300 requests on a local Postgres | p50 about 4 ms, p95 about 9 ms |
+| Retrieval latency, one query with MiniLM on a CI runner | p50 18 ms, p95 23 ms |
+| Answer groundedness (manual check of 20 answers) | Not yet measured; see [eval/README.md](eval/README.md) |
+
+The set is small and was written by the same person as the tickets, so the absolute numbers
+flatter the system. The comparisons between experiments are the useful part.
+
 ## API
 
 | Method | Route | Purpose |
@@ -121,12 +179,16 @@ history answers fall back to listing the matched tickets and their fixes.
 | GET | `/api/v1/tickets/{id}/similar` | Top similar past tickets with scores |
 | POST | `/api/v1/chat` | Ask a question; returns answer, mode label and cited tickets |
 | POST | `/api/v1/chat/{id}/feedback` | Thumbs up or down on an answer |
+| GET | `/api/v1/stats/overview` | Open count, mean time to resolve, top recurring errors and errors per day, per project |
+| GET | `/api/v1/stats/insights` | Regressions, busiest hours, error categories, severity counts, chat feedback rate |
 | POST | `/api/v1/projects` | Register a project and get its API key |
+| GET | `/api/v1/projects` | List projects (names and ids; keys are never shown again) |
 | GET | `/api/v1/health` | Liveness and database check |
 
 Lifecycle: New, Investigating, Resolved (only by writing a resolution), Closed. Close Resolved
 tickets that stayed quiet for seven days with a daily `python -m app.cli close-resolved`.
-When `ADMIN_TOKEN` is set, the ticket, chat and project routes require it in `X-Admin-Token`.
+When `ADMIN_TOKEN` is set, the ticket, chat, stats and project routes require it in
+`X-Admin-Token`.
 After changing the embedding model, re-embed everything with `python -m app.cli reindex --all`.
 
 ## Repository layout
@@ -157,6 +219,14 @@ The test suite drops and recreates the schema in the database at `TEST_DATABASE_
 never point it at real data. Tests use a deterministic hashing embedder and a fake LLM, so they
 need neither PyTorch nor Ollama. To run the API locally with the real embedding model, install
 `pip install -e "server[embeddings]"`; without it, set `EMBEDDING_BACKEND=hashing`.
+
+Run the retrieval evaluation against a scratch database (it is wiped):
+
+```bash
+docker compose exec db createdb -U tracebook tracebook_eval
+export EVAL_DATABASE_URL=postgresql+psycopg://tracebook:<password>@localhost:5432/tracebook_eval
+python -m eval.run --models hashing   # fast; drop --models for MiniLM and bge-small too
+```
 
 Schema changes always go through Alembic:
 

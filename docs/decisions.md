@@ -187,16 +187,16 @@ the next reindex.
 that have no resolution multiplied by 0.7. Whether a result counts as a match is decided by a
 separate confidence: the mean of the cosine similarity between query and ticket embeddings and
 the share of the query's search terms (lexemes) that the ticket contains. The default threshold
-is 0.45 (`RETRIEVAL_MIN_CONFIDENCE`). The keyword query ORs the terms together.
+was 0.45 (`RETRIEVAL_MIN_CONFIDENCE`) and is 0.35 since phase 4 (entry 022). The keyword query
+ORs the terms together.
 
 **Why.** RRF scores depend only on ranks, so the best of five unrelated tickets still gets the
 top score; it cannot say "no good match". Cosine similarity and term coverage are absolute, and
 each covers the other's blind spot (paraphrases, exact tokens). ANDed terms would make a long
 pasted error match nothing.
 
-**Cost.** The threshold was checked against the seed data with the hashing embedder only (good
-matches scored 0.5 to 0.8, unrelated questions under 0.25). Phase 4's evaluation must tune it
-for MiniLM using the no-match precision metric.
+**Cost.** The threshold was first checked against the seed data with the hashing embedder only.
+Phase 4's evaluation tuned it for MiniLM (entry 022).
 
 ## 018. A hashing embedder stands in for the model in tests
 
@@ -240,3 +240,58 @@ displayed, so even a successful injection cannot trigger an action. Checking cit
 
 **Note.** `chat_logs` gains `mode`, `tool`, `cited_ticket_ids` and `feedback_at` (migration
 0003), and the question is stored redacted.
+
+## 021. The evaluation runs the real pipeline against the seed tickets
+
+**Decision.** `python -m eval.run` wipes a scratch database, loads the 50 seed tickets through
+the normal ingest, resolution and indexing code, and calls `retrieve()` for each of 50 fixed
+queries (40 with a correct ticket, 10 without) under every mode, cleaning and model
+combination. Queries name their target by fingerprint, not by id. Deduplication is measured on
+30 labelled traceback pairs through the ingest fingerprinting path. The real models run in a
+separate `Eval` workflow; the normal CI runs a hashing-only smoke run.
+
+**Why.** Measuring the code the API runs, on data anyone can rebuild, means the README numbers
+can be checked with one command. Fingerprints are stable across runs and databases; ids are
+not. PyTorch and two model downloads would add minutes to every push, so they run only when
+retrieval or the evaluation set changes.
+
+**Cost.** The first draft of the queries mostly repeated each ticket's error message, and every
+experiment scored near 100 percent, so the set could not tell the methods apart. It was
+rewritten before it was first committed, so that most queries describe the symptom in other
+words. The set is small and written by the same person as the tickets, so absolute numbers
+flatter the system; the comparisons between experiments are the useful part. Three dedup pairs
+are known failures (the same helper bug reached from two callers, a renamed caller, and two
+missing settings on one generic line) and stay in the set.
+
+## 022. Confidence threshold 0.35, tuned for MiniLM
+
+**Decision.** `RETRIEVAL_MIN_CONFIDENCE` defaults to 0.35 instead of 0.45.
+
+**Why.** With all-MiniLM-L6-v2, hybrid search and cleaned queries, the evaluation's best balance
+of match recall and no-match precision is 0.30 to 0.34 (95 percent and 100 percent). The
+highest confidence any no-match query reached was 0.29, and 0.30 sits right on that edge. 0.35
+leaves a margin above it for queries the set does not contain, at a cost of two answerable
+queries (match recall 90 percent). At 0.45, match recall was 82 percent.
+
+**Cost.** The threshold is model-specific. With bge-small-en-v1.5, similarities run higher and
+the best balance is at 0.52, so 0.35 would accept most no-match queries. Changing
+`EMBEDDING_MODEL` means re-running the evaluation and re-tuning. The threshold was tuned on the
+same queries it is reported on.
+
+## 023. Dashboard statistics are computed by the API
+
+**Decision.** `GET /stats/overview` returns status counts, mean and median time to resolve,
+per-project rows, the top 10 recurring tickets and errors per day. `GET /stats/insights`
+returns regressions, busiest hours, error categories (the exception class name without its
+module), severity counts and the chat feedback rate. `GET /projects` lists projects without
+keys. The Streamlit app only calls these routes and draws the result.
+
+**Why.** The spec puts the logic in the API. The same numbers are then available to scripts and
+to the API docs, the queries are tested with the rest of the server, and the UI has no database
+credentials.
+
+**Cost.** Per-day and per-hour charts count stored occurrences, and ingest keeps only the
+newest 50 per ticket and skips repeats within a second, so very noisy bugs are undercounted
+there. Totals use `occurrence_count`, which counts everything. Chat logs have no project, so
+the feedback rate is always across all projects. Days and hours are in UTC.
+
