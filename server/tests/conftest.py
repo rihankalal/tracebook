@@ -7,6 +7,7 @@ and every test runs inside a transaction that is rolled back afterwards.
 
 import os
 from collections.abc import Iterator
+from contextlib import nullcontext
 
 import pytest
 from alembic import command
@@ -16,8 +17,11 @@ from sqlalchemy import Connection, Engine, create_engine, text
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.db.session import get_db
+from app.db.session import get_db, get_session_factory
 from app.main import create_app
+from app.services.embeddings import HashingEmbedder, get_embedder
+from app.services.llm import get_llm
+from tests.fakes import FakeLLM
 
 SERVER_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEST_DATABASE_URL = os.environ.get(
@@ -61,10 +65,25 @@ def db(connection: Connection) -> Iterator[Session]:
 
 
 @pytest.fixture
-def client(db: Session) -> Iterator[TestClient]:
+def embedder() -> HashingEmbedder:
+    return HashingEmbedder()
+
+
+@pytest.fixture
+def llm() -> FakeLLM:
+    return FakeLLM()
+
+
+@pytest.fixture
+def client(db: Session, embedder: HashingEmbedder, llm: FakeLLM) -> Iterator[TestClient]:
     get_settings.cache_clear()
     app = create_app()
     app.dependency_overrides[get_db] = lambda: db
+    # Background jobs open their own session in production; in tests they share the test
+    # transaction so their writes are visible and rolled back with everything else.
+    app.dependency_overrides[get_session_factory] = lambda: lambda: nullcontext(db)
+    app.dependency_overrides[get_embedder] = lambda: embedder
+    app.dependency_overrides[get_llm] = lambda: llm
     with TestClient(app) as test_client:
         yield test_client
     get_settings.cache_clear()

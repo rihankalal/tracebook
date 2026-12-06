@@ -91,3 +91,30 @@ class ResolutionCreate(BaseModel):
     root_cause: str = Field(min_length=1, max_length=20_000)
     fix_description: str = Field(min_length=1, max_length=20_000)
     commit_ref: str | None = Field(default=None, max_length=200, examples=["a1b2c3d"])
+
+
+class SimilarTicket(BaseModel):
+    id: int
+    project_id: int
+    title: str
+    exception_type: str
+    status: TicketStatus
+    score: float = Field(description="Reciprocal rank fusion score, lowered for unresolved.")
+    confidence: float = Field(description="0 to 1, from vector similarity and term overlap.")
+    has_resolution: bool
+    resolution: ResolutionOut | None
+    keyword_rank: int | None
+    vector_rank: int | None
+    similarity: float | None = Field(description="Cosine similarity of the embeddings.")
+    keyword_coverage: float | None = Field(
+        description="Share of the query's search terms found in the ticket."
+    )
+
+
+class SimilarTickets(BaseModel):
+    ticket_id: int
+    query: str = Field(description="The cleaned query that was searched.")
+    threshold: float
+    match: bool = Field(description="False when no ticket clears the confidence threshold.")
+    message: str | None = None
+    items: list[SimilarTicket]

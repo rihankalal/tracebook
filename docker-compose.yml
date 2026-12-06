@@ -1,6 +1,11 @@
 # Copy .env.example to .env and set a real POSTGRES_PASSWORD, then:
-#   docker compose up --build
+#   docker compose up --build                  # db, api, ui
+#   docker compose --profile llm up --build    # also Ollama, for chat answers
+#   docker compose exec api python -m scripts.seed
 # API docs: http://localhost:8000/docs   UI: http://localhost:8501
+#
+# Without the llm profile, chat still works: history answers list the matched tickets and
+# their fixes, and general questions say the model is unavailable.
 
 services:
   db:
@@ -25,10 +30,40 @@ services:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-tracebook}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-tracebook}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+      EMBEDDING_BACKEND: ${EMBEDDING_BACKEND:-sentence-transformers}
+      RETRIEVAL_MIN_CONFIDENCE: ${RETRIEVAL_MIN_CONFIDENCE:-0.45}
+      LLM_BACKEND: ${LLM_BACKEND:-ollama}
+      OLLAMA_URL: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.2:3b}
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
       db:
+        condition: service_healthy
+
+  # Local LLM for chat. Optional: started only with --profile llm.
+  ollama:
+    image: ollama/ollama:0.12.6
+    profiles: ["llm"]
+    volumes:
+      - ollama:/root/.ollama
+    ports:
+      - "127.0.0.1:11434:11434"
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # Downloads the model once (about 2 GB for llama3.2:3b) into the ollama volume, then exits.
+  ollama-pull:
+    image: ollama/ollama:0.12.6
+    profiles: ["llm"]
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["ollama", "pull", "${OLLAMA_MODEL:-llama3.2:3b}"]
+    depends_on:
+      ollama:
         condition: service_healthy
 
   ui:
@@ -43,3 +78,4 @@ services:
 
 volumes:
   pgdata:
+  ollama:

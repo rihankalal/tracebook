@@ -1,4 +1,5 @@
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager
 from functools import lru_cache
 from typing import Annotated
 
@@ -26,3 +27,13 @@ def get_db() -> Iterator[Session]:
 
 
 DbSession = Annotated[Session, Depends(get_db)]
+
+
+def get_session_factory() -> Callable[[], AbstractContextManager[Session]]:
+    """FastAPI dependency for background tasks, which outlive the request's session."""
+    return get_sessionmaker()
+
+
+SessionFactoryDep = Annotated[
+    Callable[[], AbstractContextManager[Session]], Depends(get_session_factory)
+]
