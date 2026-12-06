@@ -1,0 +1,74 @@
+name: Eval
+
+# Runs the retrieval evaluation with the real embedding models (all-MiniLM-L6-v2 and
+# bge-small-en-v1.5). It downloads PyTorch and the models, so it runs only when retrieval or the
+# evaluation set changes, or by hand from the Actions tab. The results are in the job summary
+# and in the eval-results artifact.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "eval/**"
+      - "server/app/services/retrieval.py"
+      - "server/app/services/embeddings.py"
+      - "server/app/services/text_cleaning.py"
+      - "server/app/services/indexing.py"
+      - "server/app/services/search_index.py"
+      - "server/scripts/seed_data.py"
+      - ".github/workflows/eval.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eval-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: tracebook_eval
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      EVAL_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/tracebook_eval
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: server/pyproject.toml
+      - name: Install server with sentence-transformers (CPU PyTorch)
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -e "server[embeddings]"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-models-minilm-bge-small-v1
+      - name: Run the evaluation
+        run: python -m eval.run
+      - name: Publish results
+        if: always()
+        run: |
+          if [ -f eval/results/results.md ]; then cat eval/results/results.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-results
+          path: eval/results/
+          if-no-files-found: ignore
