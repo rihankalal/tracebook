@@ -10,4 +10,4 @@ ignore = []
 "server/app/db/migrations/versions/*" = ["E501"]
 
 [lint.isort]
-known-first-party = ["app", "scripts", "tracebook_client"]
+known-first-party = ["app", "scripts", "tracebook_client", "eval", "api", "common"]

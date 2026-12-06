@@ -63,3 +63,11 @@ jobs:
       - name: Client tests
         working-directory: client
         run: pytest
+      - name: Dashboard tests
+        run: |
+          pip install -r ui/requirements.txt
+          cd ui && python -m pytest tests
+      - name: Evaluation tests
+        run: python -m pytest eval/tests
+      - name: Evaluation smoke run (hashing embedder, no model download)
+        run: python -m eval.run --models hashing --database-url "$TEST_DATABASE_URL" --out /tmp/eval-results

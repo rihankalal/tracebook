@@ -7,7 +7,7 @@ from app.core.security import generate_api_key
 from app.db.models import Project
 from app.db.session import DbSession
 from app.schemas.common import ErrorResponse
-from app.schemas.projects import ProjectCreate, ProjectCreated
+from app.schemas.projects import ProjectCreate, ProjectCreated, ProjectOut
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
@@ -38,3 +38,14 @@ def create_project(payload: ProjectCreate, db: DbSession) -> ProjectCreated:
     return ProjectCreated(
         id=project.id, name=project.name, created_at=project.created_at, api_key=key.key
     )
+
+
+@router.get(
+    "",
+    response_model=list[ProjectOut],
+    dependencies=[Depends(require_admin_token)],
+    responses={401: {"model": ErrorResponse}},
+)
+def list_projects(db: DbSession) -> list[Project]:
+    """All registered projects, by name. API keys are never returned after registration."""
+    return list(db.scalars(select(Project).order_by(Project.name)))

@@ -31,7 +31,7 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       ADMIN_TOKEN: ${ADMIN_TOKEN:-}
       EMBEDDING_BACKEND: ${EMBEDDING_BACKEND:-sentence-transformers}
-      RETRIEVAL_MIN_CONFIDENCE: ${RETRIEVAL_MIN_CONFIDENCE:-0.45}
+      RETRIEVAL_MIN_CONFIDENCE: ${RETRIEVAL_MIN_CONFIDENCE:-0.35}
       LLM_BACKEND: ${LLM_BACKEND:-ollama}
       OLLAMA_URL: http://ollama:11434
       OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.2:3b}
@@ -70,6 +70,7 @@ services:
     build: ./ui
     environment:
       API_URL: http://api:8000
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
     ports:
       - "127.0.0.1:8501:8501"
     depends_on:

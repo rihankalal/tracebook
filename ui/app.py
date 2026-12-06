@@ -1,29 +1,47 @@
 """Tracebook dashboard (Streamlit).
 
-Phase 1 placeholder: it only shows whether the API and database are up. The Overview,
-Tickets, Ask and Insights pages arrive in later phases; all logic stays in the API.
+Four pages from the spec: Overview, Tickets, Ask and Insights. Every number and action comes
+from the API (``API_URL``); the dashboard only draws it. Set ``ADMIN_TOKEN`` if the API
+requires one.
+
+    streamlit run app.py
 """
 
-import os
-
-import requests
 import streamlit as st
 
-API_URL = os.environ.get("API_URL", "http://localhost:8000").rstrip("/")
+import api
+from common import call
 
-st.set_page_config(page_title="Tracebook", page_icon=":ledger:")
-st.title("Tracebook")
-st.caption("Error tracking and incident learning: one ticket per unique bug.")
+st.set_page_config(page_title="Tracebook", page_icon=":ledger:", layout="wide")
 
-try:
-    response = requests.get(f"{API_URL}/api/v1/health", timeout=2)
-    health = response.json()
-except (requests.RequestException, ValueError) as exc:
-    st.error(f"API unreachable at {API_URL}: {exc}")
-else:
-    if health.get("status") == "ok":
-        st.success(f"API is up (version {health.get('version')}), database is connected.")
-    else:
-        st.warning(f"API is up but the database is {health.get('database')}.")
+pages = {
+    "overview": st.Page("views/overview.py", title="Overview", icon=":material/dashboard:"),
+    "tickets": st.Page("views/tickets.py", title="Tickets", icon=":material/bug_report:"),
+    "ask": st.Page("views/ask.py", title="Ask", icon=":material/forum:"),
+    "insights": st.Page("views/insights.py", title="Insights", icon=":material/insights:"),
+}
+st.session_state["pages"] = pages
+navigation = st.navigation(list(pages.values()))
 
-st.info("Dashboard pages (Overview, Tickets, Ask, Insights) are coming in later phases.")
+with st.sidebar:
+    st.title("Tracebook")
+    st.caption("Error tracking with memory: one ticket per unique bug.")
+    try:
+        health = api.health()
+    except api.ApiError as exc:
+        st.error(str(exc))
+        st.stop()
+    if health.get("database") != "ok":
+        st.warning("The API is up but its database is not.")
+    projects = call(api.projects)
+    names = {p["id"]: p["name"] for p in projects}
+    st.selectbox(
+        "Project",
+        options=[None, *names],
+        format_func=lambda pid: "All projects" if pid is None else names[pid],
+        key="project_id",
+    )
+    st.select_slider("Period (days)", options=[7, 14, 30, 90, 180, 365], value=30, key="days")
+    st.caption(f"API {api.API_URL} · version {health.get('version')}")
+
+navigation.run()

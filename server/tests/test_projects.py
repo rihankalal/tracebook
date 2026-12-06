@@ -72,3 +72,11 @@ def test_admin_token_guards_registration(
     assert wrong.status_code == 401
     ok = client.post("/api/v1/projects", json={"name": "a"}, headers={"X-Admin-Token": "s3cret"})
     assert ok.status_code == 201
+
+
+def test_list_projects_never_returns_keys(client):
+    client.post("/api/v1/projects", json={"name": "zeta"})
+    client.post("/api/v1/projects", json={"name": "alpha"})
+    body = client.get("/api/v1/projects").json()
+    assert [p["name"] for p in body] == ["alpha", "zeta"]
+    assert all(set(p) == {"id", "name", "created_at"} for p in body)
