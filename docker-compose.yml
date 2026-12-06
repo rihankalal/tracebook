@@ -70,6 +70,7 @@ services:
     build: ./ui
     environment:
       API_URL: http://api:8000
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
     ports:
       - "127.0.0.1:8501:8501"
     depends_on:
