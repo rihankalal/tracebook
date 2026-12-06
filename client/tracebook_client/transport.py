@@ -5,13 +5,14 @@ monitored never waits on the network. When the queue is full, new events are dro
 Tracebook is down, failures are logged locally (rate-limited) and the event is discarded.
 """
 
+import http.client
 import json
 import logging
 import queue
 import threading
 import time
 import urllib.error
-import urllib.request
+import urllib.parse
 from collections.abc import Callable
 from typing import Any
 
@@ -26,23 +27,60 @@ Sender = Callable[[dict[str, Any]], None]
 
 
 def http_sender(api_url: str, api_key: str, timeout: float) -> Sender:
-    """Return a function that POSTs one event to ``{api_url}/api/v1/ingest``."""
+    """Return a function that POSTs one event to ``{api_url}/api/v1/ingest``.
+
+    The connection is kept open and reused, so a burst of events pays for one TCP connect, not
+    one each. That matters on Windows, where ``localhost`` resolves to IPv6 first and a refused
+    IPv6 connect costs about a second before the IPv4 fallback. Only the worker thread calls
+    the returned function, so the connection is never shared between threads.
+    """
     from tracebook_client import __version__
 
     url = api_url.rstrip("/") + "/api/v1/ingest"
-    if not url.startswith(("http://", "https://")):
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError(f"api_url must start with http:// or https://, got {api_url!r}")
+    connection_class = (
+        http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
+    )
+    path = parsed.path + (f"?{parsed.query}" if parsed.query else "")
     headers = {
         "Content-Type": "application/json",
         "X-API-Key": api_key,
         "User-Agent": f"tracebook-client/{__version__}",
     }
+    state: dict[str, http.client.HTTPConnection | None] = {"conn": None}
+
+    def post(body: bytes) -> tuple[int, str, bytes]:
+        conn = state["conn"]
+        if conn is None:
+            conn = connection_class(parsed.hostname, parsed.port, timeout=timeout)
+            state["conn"] = conn
+        try:
+            conn.request("POST", path, body=body, headers=headers)
+            response = conn.getresponse()
+            data = response.read()
+        except Exception:
+            conn.close()
+            state["conn"] = None
+            raise
+        if response.will_close:
+            conn.close()
+            state["conn"] = None
+        return response.status, response.reason, data
 
     def send(payload: dict[str, Any]) -> None:
         body = json.dumps(payload, default=str).encode("utf-8")
-        request = urllib.request.Request(url, data=body, headers=headers, method="POST")  # noqa: S310
-        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
-            response.read()
+        reused = state["conn"] is not None
+        try:
+            status, reason, _ = post(body)
+        except ConnectionError:  # includes RemoteDisconnected, reset, aborted, broken pipe
+            if not reused:
+                raise
+            # The server closed an idle kept-alive connection; retry once on a fresh one.
+            status, reason, _ = post(body)
+        if status >= 400:
+            raise urllib.error.HTTPError(url, status, reason, None, None)  # type: ignore[arg-type]
 
     return send
 

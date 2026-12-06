@@ -28,7 +28,7 @@ def main() -> None:
     logging.getLogger().addHandler(tracebook.TracebookHandler())
 
     scenarios.run_handled_failures()
-    tracebook.flush(2)
+    tracebook.flush(15)  # generous: a slow first connect must not cut the batch short
     print("Reported the handled failures.")
 
     if "--no-crash" not in sys.argv:
