@@ -5,7 +5,8 @@ WORKDIR /app
 
 COPY requirements.txt ./
 RUN pip install -r requirements.txt
-COPY app.py ./
+COPY app.py api.py common.py ./
+COPY views ./views
 
 RUN useradd --create-home tracebook
 USER tracebook
