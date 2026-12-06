@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     )
     embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
     retrieval_min_confidence: float = Field(
-        default=0.45,
+        default=0.35,
         ge=0.0,
         le=1.0,
         description="Below this confidence the best match is treated as no good match.",

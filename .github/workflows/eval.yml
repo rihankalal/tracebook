@@ -10,6 +10,7 @@ on:
   push:
     paths:
       - "eval/**"
+      - "server/app/core/config.py"
       - "server/app/services/retrieval.py"
       - "server/app/services/embeddings.py"
       - "server/app/services/text_cleaning.py"
