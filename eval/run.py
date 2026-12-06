@@ -281,8 +281,12 @@ def run(
             if mode == "hybrid" and clean and model is not None:
                 sweep = threshold_sweep(outcomes)
                 best = best_threshold(sweep)
+                negatives = [o.best_confidence for o in outcomes if not o.answerable]
+                found = [o.correct_confidence for o in outcomes if o.correct_confidence is not None]
                 tuning[model] = {
                     "best": asdict(best) | {"balanced": best.balanced},
+                    "highest_no_match_confidence": max(negatives, default=None),
+                    "lowest_correct_confidence": min(found, default=None),
                     "sweep": [
                         asdict(p) | {"balanced": p.balanced}
                         for p in sweep
@@ -320,6 +324,10 @@ def _pct(value: float) -> str:
     return f"{value * 100:.0f}%"
 
 
+def _num(value: float | None) -> str:
+    return "n/a" if value is None else f"{value:.2f}"
+
+
 def to_markdown(report: dict[str, Any]) -> str:
     lines = [
         "# Evaluation results",
@@ -355,7 +363,10 @@ def to_markdown(report: dict[str, Any]) -> str:
         lines += [
             f"**{model}**: best balance at {best['threshold']:.2f} "
             f"(match recall {_pct(best['match_recall'])}, "
-            f"no-match precision {_pct(best['no_match_precision'])}).",
+            f"no-match precision {_pct(best['no_match_precision'])}). "
+            f"Highest confidence on a no-match query: "
+            f"{_num(tuning['highest_no_match_confidence'])}; lowest confidence of a correct "
+            f"ticket that was found: {_num(tuning['lowest_correct_confidence'])}.",
             "",
             "| Threshold | Match recall | No-match precision |",
             "| ---: | ---: | ---: |",

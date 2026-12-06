@@ -66,6 +66,8 @@ jobs:
         if: always()
         run: |
           if [ -f eval/results/results.md ]; then cat eval/results/results.md >> "$GITHUB_STEP_SUMMARY"; fi
+          # Also in the log, for readers who cannot download artifacts.
+          if [ -f eval/results/results.json ]; then cat eval/results/results.json; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
